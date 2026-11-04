@@ -9,6 +9,7 @@
 // Website:      https://icpriceaction.com
 // Repository:   https://github.com/icPriceAction/bar-average-time
 // YouTube:      https://youtube.com/@icPriceAction
+// Support:      https://buymeacoffee.com/icpriceaction
 //
 // License:      Free for personal trading use. Commercial resale, redistribution,
 //               or repackaging is strictly prohibited. See LICENSE in official repository.
@@ -17,7 +18,7 @@
 //               plus ATR and the current bar's true range, on the chart or docked in the toolbar.
 //
 // Changelog:
-//   v1.0.0 (2026-10-31) - Initial public release. Cleaned and optimized by icPriceAction.
+//   v1.0.0 - Initial public release. Cleaned and optimized by icPriceAction.
 // =========================================================================================
 
 #region Using declarations
@@ -132,8 +133,9 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			{
 				Name				= "icPA - Bar Average Time";
 				Description			= "Shows the average time recent tick- or range-based bars took to complete, plus ATR and the current bar's true range (ATR 1), "
-									+ "drawn on the chart or docked in the chart toolbar. Requires a Tick or Range chart (or Heiken Ashi / Volumetric / Price on Volume built on Tick or Range). "
-									+ "Tick Replay is not required; Calculate On Each Tick keeps the ATR values live. Developed by Istvan Cebrian | icPriceAction.com";
+									+ "drawn on the chart or docked in the chart toolbar. Requires a Tick or Range chart (or Heiken Ashi / Volumetric / Price on Volume built on Tick or Range).\r\n"
+									+ "Developed by Istvan Cebrian | https://icpriceaction.com\r"
+					                + "Support this free tool: https://buymeacoffee.com/icpriceaction";
 				Calculate			= Calculate.OnEachTick;
 				DisplayInDataBox	= false;
 				DrawOnPricePanel	= false;
