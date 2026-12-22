@@ -2,7 +2,7 @@
 // Tool Name:    icPA - Bar Average Time
 // Class:        icPABarAverageTime
 // Category:     Indicator
-// Version:      1.1.0
+// Version:      1.2.0
 // Platform:     NinjaTrader 8.0+
 // Author:       Istvan Cebrian
 // Brand:        icPriceAction
@@ -19,6 +19,12 @@
 //               or docked in the chart toolbar.
 //
 // Changelog:
+//   v1.2.0 - Toolbar restyled to the icPA toolbar style: plain theme-coloured readouts that follow light and dark themes.
+//   v1.2.0 - Shorter readout labels; periods and details moved into tooltips.
+//   v1.2.0 - The toolbar group starts with a grip (three dots): right-click or double-click it to open the indicator properties.
+//   v1.2.0 - New Toolbar Position setting (1-5) orders the icPA tools in the chart toolbar; replaces the old "always last" behaviour.
+//   v1.2.0 - Lag warnings use amber only: value turns amber at the warning threshold, label too at the alert threshold.
+//   v1.2.0 - Removed the Toolbar Style settings and lag colour settings (colours and fonts now come from the theme).
 //   v1.1.0 - Added show/hide options for Avg Bar Time and ATR (ATR (1) already had one).
 //   v1.1.0 - Added date & clock with selectable time zone and 12h/24h format.
 //   v1.1.0 - Added data feed lag readout with warning and alert colours.
@@ -30,7 +36,6 @@
 #region Using declarations
 using System;
 using System.Collections;
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
@@ -53,7 +58,7 @@ using Interlocked = System.Threading.Interlocked;
 public enum icPABarAverageTimeDisplayMode
 {
 	Chart,		// Text drawn on the chart panel
-	Toolbar,	// Boxes docked in the chart window's toolbar
+	Toolbar,	// Readouts docked in the chart window's toolbar
 	Both
 }
 
@@ -97,13 +102,22 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 	public class icPABarAverageTime : Indicator
 	{
 		private const string DrawTag					= "icPABarAverageTimeInfo";
-		private const string ToolbarTag					= "icPABarAverageTime.Toolbar";	// Marks our toolbar panels (all instances)
+		private const string ToolbarTagPrefix			= "icPA.Toolbar|";	// Tag format shared by all icPA toolbar tools: "icPA.Toolbar|<position>|<class name>"
 		private const string StatusCalculating			= "Bar Average Time: Calculating...";
 		private const string NoValue					= "--";
-		private const int    MaxRelocationsPerWindow	= 10;	// Safety cap against toolbar "move to end" ping-pong
-		private const double RelocationWindowSeconds	= 2.0;
 		private const int    ClockTimerIntervalMs		= 200;	// Polls often so the clock flips close to the real second change
 		private const long   LagStaleTicks				= 30 * TimeSpan.TicksPerSecond;	// No tick for this long -> lag shows "--"
+
+		// icPA toolbar style ------------------------------------------------------
+		// Text colours come from the NinjaTrader theme, so the readouts work in light and dark themes.
+		// Fonts are never set: they inherit the chart toolbar's theme font and size.
+		private const string	ThemeTextKey		= "FontControlBrush";	// Values
+		private const string	ThemeMutedKey		= "FontLabelBrush";		// Labels and grip dots
+		private const double	LabelValueGap		= 5;	// Space between a label and its value
+		private const double	ReadoutSpacing		= 12;	// Space after each readout
+		private const double	GripSpaceBefore		= 8;	// Space before the grip
+		private const double	GripSpaceAfter		= 4;	// Space between the grip and the first readout
+		private static readonly Brush WarningBrush	= FrozenBrush(0xFF, 0xE0, 0x8A, 0x00);	// #E08A00, the only warning colour
 
 		private ATR atr;
 		private ATR atr1;
@@ -137,6 +151,7 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 		private long			displayedLagTicks;			// UI thread only
 		private bool			hasLagSample;				// UI thread only
 		private int				lagLevel;					// UI thread only: 0 normal, 1 warning, 2 alert
+		private int				appliedLagLevel = -1;		// UI thread only: level the lag readout is currently coloured for
 		private long			lastClockSecond = -1;		// UI thread only
 		private DispatcherTimer	clockTimer;					// UI thread only
 		private Action<object>	redrawChartTextAction;		// Cached TriggerCustomEvent callback
@@ -144,11 +159,9 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 		// Toolbar UI (only ever touched on the chart's UI thread) -----------------
 		private NinjaTrader.Gui.Chart.Chart chartWindow;
 		private StackPanel	toolbarPanel;
-		private Border		avgBox, atrBox, atr1Box, lagBox, clockBox;
-		private TextBlock	avgLabel, avgValue, atrValue, atr1Value, lagValue, clockValue;
+		private StackPanel	avgReadout, atrReadout, atr1Readout, lagReadout, clockReadout;
+		private TextBlock	avgLabel, avgValue, atrValue, atr1Value, lagLabel, lagValue, clockValue;
 		private bool		toolbarAdded;
-		private DateTime	relocationWindowStart = DateTime.MinValue;
-		private int			relocationCount;
 
 		// Cross-thread hand-off: the data thread publishes an immutable snapshot,
 		// the UI thread applies the latest one. At most one dispatcher call is queued at a time.
@@ -178,9 +191,9 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 				Name				= "icPA - Bar Average Time";
 				Description			= "Compact status readout docked in the chart toolbar or drawn on the chart: average bar time, ATR, the current bar's range (ATR 1), "
 									+ "data feed lag and a time-zone aware clock. Works on any chart; Avg Bar Time only appears on Tick or Range based charts "
-									+ "(including Heiken Ashi / Volumetric / Price on Volume built on Tick or Range).\r\n"
+									+ "(including Heiken Ashi / Volumetric / Price on Volume built on Tick or Range).\r\n\n"
 									+ "Developed by Istvan Cebrian | https://icpriceaction.com\r"
-					                + "Support this free tool: https://buymeacoffee.com/icpriceaction";
+									+ "Support this free tool: https://buymeacoffee.com/icpriceaction";
 				Calculate			= Calculate.OnEachTick;
 				DisplayInDataBox	= false;
 				DrawOnPricePanel	= false;
@@ -190,6 +203,7 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 
 				// 1. General
 				DisplayMode			= icPABarAverageTimeDisplayMode.Toolbar;
+				ToolbarPosition		= 3;	// icPA defaults: Drawing Toolbar 1, PATS Journal 2, Bar Average Time 3
 
 				// 2. Avg Bar Time
 				ShowAvgBarTime		= true;
@@ -201,12 +215,10 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 				AtrPeriod			= 14;
 				ShowAtr1			= true;
 
-				// 4. Data Feed Lag (muted amber / red that suit the #E6E7E8 chart background)
+				// 4. Data Feed Lag
 				ShowLag				= true;
 				LagWarningMs		= 300;
-				LagWarningBrush		= FrozenBrush(0xFF, 0xB0, 0x6A, 0x10);	// #FFB06A10
 				LagAlertMs			= 1000;
-				LagAlertBrush		= FrozenBrush(0xFF, 0xB0, 0x2A, 0x2A);	// #FFB02A2A
 
 				// 5. Clock
 				ShowDate			= false;
@@ -214,27 +226,9 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 				ClockTimeZone		= icPABarAverageTimeClockZone.Platform;
 				ClockFormat			= icPABarAverageTimeClockFormat.TwentyFourHour;
 
-				// 6. Toolbar Style: black text on light grey boxes
-				ToolbarLabelBrush		= FrozenBrush(0xFF, 0x00, 0x00, 0x00);	// #FF000000
-				ToolbarValueBrush		= FrozenBrush(0xFF, 0x00, 0x00, 0x00);	// #FF000000
-				ToolbarBorderBrush		= FrozenBrush(0xFF, 0xAA, 0xAA, 0xAA);	// #FFAAAAAA
-				ToolbarBackgroundBrush	= FrozenBrush(0xFF, 0xE3, 0xE3, 0xE3);	// #FFE3E3E3
-				ToolbarFontSize			= 12;
-
-				// 7. Chart Text
+				// 6. Chart Text
 				ChartTextPosition	= icPABarAverageTimeTextPosition.BottomRight;
 				VerticalMargin		= 0;
-			}
-			else if (State == State.Configure)
-			{
-				// Brushes restored from templates/workspaces or picked in the property grid may not
-				// be frozen; an unfrozen brush cannot be used on the chart's UI thread.
-				ToolbarLabelBrush		= FreezeCopy(ToolbarLabelBrush);
-				ToolbarValueBrush		= FreezeCopy(ToolbarValueBrush);
-				ToolbarBorderBrush		= FreezeCopy(ToolbarBorderBrush);
-				ToolbarBackgroundBrush	= FreezeCopy(ToolbarBackgroundBrush);
-				LagWarningBrush			= FreezeCopy(LagWarningBrush);
-				LagAlertBrush			= FreezeCopy(LagAlertBrush);
 			}
 			else if (State == State.DataLoaded)
 			{
@@ -258,7 +252,7 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			}
 			else if (State == State.Terminated)
 			{
-				// Always clean up, otherwise the boxes stay in the toolbar and the timer keeps running.
+				// Always clean up, otherwise the readouts stay in the toolbar and the timer keeps running.
 				// Teardown null-checks everything, so it is safe on instances that never built any UI.
 				if (ChartControl != null)
 					ChartControl.Dispatcher.InvokeAsync(TeardownUi);
@@ -501,18 +495,6 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			return brush;
 		}
 
-		/// <summary>Returns a frozen version of the brush (the brush itself if it is already frozen).</summary>
-		private static Brush FreezeCopy(Brush brush)
-		{
-			if (brush == null || brush.IsFrozen)
-				return brush;
-
-			Brush copy = brush.Clone();
-			if (copy.CanFreeze)
-				copy.Freeze();
-			return copy;
-		}
-
 		#endregion
 
 		#region Rendering
@@ -636,7 +618,7 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 				ChartControl.Dispatcher.InvokeAsync(applyToolbarAction);
 		}
 
-		/// <summary>UI thread: writes the latest snapshot into the value boxes (clock and lag are handled by the timer).</summary>
+		/// <summary>UI thread: writes the latest snapshot into the readouts (clock and lag are handled by the timer).</summary>
 		private void ApplyToolbarSnapshot()
 		{
 			// Reset the flag before reading, so a snapshot published after this read queues a new update.
@@ -651,27 +633,27 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 
 			if (s.Status != null)
 			{
-				// Show the status message in the first box and hide the ATR boxes.
-				avgBox.Visibility	= Visibility.Visible;
-				avgLabel.Text		= string.Empty;
-				avgValue.Text		= s.Status;
-				atrBox.Visibility	= Visibility.Collapsed;
-				atr1Box.Visibility	= Visibility.Collapsed;
+				// Show the status message in place of the first readout and hide the ATR readouts.
+				avgReadout.Visibility	= Visibility.Visible;
+				avgLabel.Visibility		= Visibility.Collapsed;
+				avgValue.Text			= s.Status;
+				atrReadout.Visibility	= Visibility.Collapsed;
+				atr1Readout.Visibility	= Visibility.Collapsed;
 				return;
 			}
 
-			avgBox.Visibility = s.Avg != null ? Visibility.Visible : Visibility.Collapsed;
+			avgReadout.Visibility = s.Avg != null ? Visibility.Visible : Visibility.Collapsed;
 			if (s.Avg != null)
 			{
-				avgLabel.Text = string.Format(CultureInfo.InvariantCulture, "Avg Bar ({0})", AvgBarTimePeriod);
-				avgValue.Text = s.Avg;
+				avgLabel.Visibility	= Visibility.Visible;
+				avgValue.Text		= s.Avg;
 			}
 
-			atrBox.Visibility = s.Atr != null ? Visibility.Visible : Visibility.Collapsed;
+			atrReadout.Visibility = s.Atr != null ? Visibility.Visible : Visibility.Collapsed;
 			if (s.Atr != null)
 				atrValue.Text = s.Atr;
 
-			atr1Box.Visibility = s.Atr1 != null ? Visibility.Visible : Visibility.Collapsed;
+			atr1Readout.Visibility = s.Atr1 != null ? Visibility.Visible : Visibility.Collapsed;
 			if (s.Atr1 != null)
 				atr1Value.Text = s.Atr1;
 		}
@@ -781,8 +763,24 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			string lag = lagText;
 			if (lag != null)
 			{
-				lagValue.Text		= lag;
-				lagValue.Foreground	= lagLevel == 2 ? LagAlertBrush : lagLevel == 1 ? LagWarningBrush : ToolbarValueBrush;
+				lagValue.Text = lag;
+
+				// Amber is the only warning colour: the value turns amber at the warning
+				// threshold, and the label joins it at the alert threshold.
+				if (lagLevel != appliedLagLevel)
+				{
+					appliedLagLevel = lagLevel;
+
+					if (lagLevel >= 1)
+						lagValue.Foreground = WarningBrush;
+					else
+						SetThemeBrush(lagValue, TextBlock.ForegroundProperty, ThemeTextKey, SystemColors.ControlTextBrush);
+
+					if (lagLevel == 2)
+						lagLabel.Foreground = WarningBrush;
+					else
+						SetThemeBrush(lagLabel, TextBlock.ForegroundProperty, ThemeMutedKey, SystemColors.GrayTextBrush);
+				}
 			}
 		}
 
@@ -803,48 +801,42 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			{
 				Orientation			= Orientation.Horizontal,
 				VerticalAlignment	= VerticalAlignment.Center,
-				Margin				= new Thickness(8, 0, 4, 0),	// Gap from any other docked indicator
-				Tag					= ToolbarTag
+				Tag					= BuildToolbarTag()
 			};
 
-			TextBlock atrLabel, atr1Label, lagLabel, clockLabel;
-			avgBox   = CreateBox(string.Format(CultureInfo.InvariantCulture, "Avg Bar ({0})", AvgBarTimePeriod), out avgLabel, out avgValue);
-			atrBox   = CreateBox(string.Format(CultureInfo.InvariantCulture, "ATR ({0})", AtrPeriod), out atrLabel, out atrValue);
-			atr1Box  = CreateBox("ATR (1)", out atr1Label, out atr1Value);
-			lagBox   = CreateBox("Lag", out lagLabel, out lagValue);
-			clockBox = CreateBox(string.Empty, out clockLabel, out clockValue);	// Clock needs no label
+			// The group starts with a grip, the only separator between icPA tools.
+			toolbarPanel.Children.Add(CreateGrip());
 
-			avgBox.Visibility	= ShowAvgBarTime && isTickOrRangeChart ? Visibility.Visible : Visibility.Collapsed;
-			atrBox.Visibility	= ShowAtr ? Visibility.Visible : Visibility.Collapsed;
-			atr1Box.Visibility	= ShowAtr1 ? Visibility.Visible : Visibility.Collapsed;
-			lagBox.Visibility	= ShowLag ? Visibility.Visible : Visibility.Collapsed;
-			clockBox.Visibility	= clockFormatString != null ? Visibility.Visible : Visibility.Collapsed;
+			TextBlock atrLabel, atr1Label, clockLabel;
+			avgReadout   = CreateReadout("Avg bar", AvgBarTooltip(), out avgLabel, out avgValue);
+			atrReadout   = CreateReadout("ATR " + AtrPeriod.ToString(CultureInfo.InvariantCulture),
+				string.Format(CultureInfo.InvariantCulture, "Average True Range over {0} bars", AtrPeriod), out atrLabel, out atrValue);
+			atr1Readout  = CreateReadout("ATR 1", "Current bar's true range (1-period ATR)", out atr1Label, out atr1Value);
+			lagReadout   = CreateReadout("Lag", LagTooltip(), out lagLabel, out lagValue);
+			clockReadout = CreateReadout(null, ClockTooltip(), out clockLabel, out clockValue);	// The clock shows only its value
 
-			toolbarPanel.Children.Add(avgBox);
-			toolbarPanel.Children.Add(atrBox);
-			toolbarPanel.Children.Add(atr1Box);
-			toolbarPanel.Children.Add(lagBox);
-			toolbarPanel.Children.Add(clockBox);
+			avgReadout.Visibility	= ShowAvgBarTime && isTickOrRangeChart ? Visibility.Visible : Visibility.Collapsed;
+			atrReadout.Visibility	= ShowAtr ? Visibility.Visible : Visibility.Collapsed;
+			atr1Readout.Visibility	= ShowAtr1 ? Visibility.Visible : Visibility.Collapsed;
+			lagReadout.Visibility	= ShowLag ? Visibility.Visible : Visibility.Collapsed;
+			clockReadout.Visibility	= clockFormatString != null ? Visibility.Visible : Visibility.Collapsed;
 
-			// MainMenu is the chart window's toolbar strip. Adding appends to the end.
-			chartWindow.MainMenu.Add(toolbarPanel);
+			toolbarPanel.Children.Add(avgReadout);
+			toolbarPanel.Children.Add(atrReadout);
+			toolbarPanel.Children.Add(atr1Readout);
+			toolbarPanel.Children.Add(lagReadout);
+			toolbarPanel.Children.Add(clockReadout);
 
-			// Other toolbars (e.g. a docked drawing toolbar or another indicator) may be
-			// added after us, depending on load order. Watch the collection and move
-			// ourselves back to the end whenever something else is added.
-			INotifyCollectionChanged menuNotifier = chartWindow.MainMenu as INotifyCollectionChanged;
-			if (menuNotifier != null)
-				menuNotifier.CollectionChanged += OnMainMenuChanged;
+			// MainMenu is the chart window's toolbar strip. The group is inserted among the other
+			// icPA tools by Toolbar Position; it is never moved afterwards, and other items are never moved.
+			InsertIntoToolbar();
 
-			// Also re-check once the window has finished loading, in case something
-			// was inserted without raising a notification we caught.
-			chartWindow.Dispatcher.BeginInvoke(new Action(EnsureLastInToolbar), DispatcherPriority.ApplicationIdle);
-
-			// A chart window can hold several tabs; only show our boxes when our tab is active.
+			// A chart window can hold several tabs; only show our readouts when our tab is active.
 			chartWindow.MainTabControl.SelectionChanged += OnTabSelectionChanged;
 			toolbarPanel.Visibility = IsOurTabSelected() ? Visibility.Visible : Visibility.Collapsed;
 
-			toolbarAdded = true;
+			toolbarAdded	= true;
+			appliedLagLevel	= -1;	// Force the lag colours to be applied to the new controls
 
 			// Values may already have been published before the toolbar existed (e.g. the last
 			// historical bar on a closed market). Show them now instead of waiting for the next tick.
@@ -859,10 +851,6 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 				if (chartWindow.MainTabControl != null)
 					chartWindow.MainTabControl.SelectionChanged -= OnTabSelectionChanged;
 
-				INotifyCollectionChanged menuNotifier = chartWindow.MainMenu as INotifyCollectionChanged;
-				if (menuNotifier != null)
-					menuNotifier.CollectionChanged -= OnMainMenuChanged;
-
 				if (toolbarPanel != null && chartWindow.MainMenu != null)
 					chartWindow.MainMenu.Remove(toolbarPanel);
 			}
@@ -872,120 +860,216 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 			toolbarAdded = false;
 		}
 
-		private void OnMainMenuChanged(object sender, NotifyCollectionChangedEventArgs e)
+		private string BuildToolbarTag()
 		{
-			// Only care about additions. The collection can't be modified while it is
-			// raising this event, so the move is deferred to the next dispatcher cycle.
-			if (e.Action != NotifyCollectionChangedAction.Add || chartWindow == null || e.NewItems == null)
-				return;
-
-			// Ignore our own panels (this instance or another icPA Bar Average Time instance in the
-			// same window). Reacting to them is what would make two instances swap places forever.
-			bool foreignAdded = false;
-			foreach (object item in e.NewItems)
-			{
-				if (!IsOwnToolbarItem(item))
-				{
-					foreignAdded = true;
-					break;
-				}
-			}
-
-			if (foreignAdded)
-				chartWindow.Dispatcher.BeginInvoke(new Action(EnsureLastInToolbar), DispatcherPriority.Background);
+			return ToolbarTagPrefix + ToolbarPosition.ToString(CultureInfo.InvariantCulture) + "|" + GetType().Name;
 		}
 
-		/// <summary>Moves our panel to the end of the toolbar if any other tool's item is after it.</summary>
-		private void EnsureLastInToolbar()
+		/// <summary>Reads an icPA toolbar tag ("icPA.Toolbar|position|class name"). Returns false for anything else.</summary>
+		private static bool TryParseToolbarTag(object item, out int position, out string className)
 		{
-			if (chartWindow == null || toolbarPanel == null)
-				return;
+			position	= 0;
+			className	= null;
 
-			IList items = chartWindow.MainMenu as IList;
-			if (items == null || items.Count == 0)
-				return;
-
-			int index = items.IndexOf(toolbarPanel);
-			if (index < 0)
-				return;	// Not present (being removed): nothing to do
-
-			bool foreignAfter = false;
-			for (int i = index + 1; i < items.Count; i++)
-			{
-				if (!IsOwnToolbarItem(items[i]))
-				{
-					foreignAfter = true;
-					break;
-				}
-			}
-
-			if (!foreignAfter)
-				return;
-
-			// Safety cap: another add-on using the same "stay last" trick could otherwise
-			// keep swapping places with us. After too many moves in a short window, give up.
-			DateTime now = DateTime.UtcNow;
-			if ((now - relocationWindowStart).TotalSeconds > RelocationWindowSeconds)
-			{
-				relocationWindowStart	= now;
-				relocationCount			= 0;
-			}
-			if (++relocationCount > MaxRelocationsPerWindow)
-				return;
-
-			// Remove + Add raises CollectionChanged with our own (tagged) panel, which is ignored.
-			chartWindow.MainMenu.Remove(toolbarPanel);
-			chartWindow.MainMenu.Add(toolbarPanel);
-		}
-
-		private static bool IsOwnToolbarItem(object item)
-		{
 			FrameworkElement element = item as FrameworkElement;
-			return element != null && ToolbarTag.Equals(element.Tag);
+			string tag = element != null ? element.Tag as string : null;
+			if (tag == null || !tag.StartsWith(ToolbarTagPrefix, StringComparison.Ordinal))
+				return false;
+
+			string[] parts = tag.Split('|');
+			if (parts.Length < 3 || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out position))
+				return false;
+
+			className = parts[2];
+			return true;
 		}
 
-		/// <summary>Builds one bordered "Label  Value" box. An empty label is hidden.</summary>
-		private Border CreateBox(string labelText, out TextBlock label, out TextBlock value)
+		/// <summary>
+		/// Inserts the group among the icPA toolbar groups: before the first one with a higher position
+		/// (or the same position and a class name that sorts after ours), otherwise right after the last
+		/// icPA group, or at the end if there are none. Items that aren't icPA groups are never moved.
+		/// </summary>
+		private void InsertIntoToolbar()
+		{
+			IList items = chartWindow.MainMenu as IList;
+			if (items == null)
+			{
+				chartWindow.MainMenu.Add(toolbarPanel);
+				return;
+			}
+
+			string	ownClass		= GetType().Name;
+			int		insertAt		= -1;
+			int		lastIcpaIndex	= -1;
+
+			for (int i = 0; i < items.Count; i++)
+			{
+				int		position;
+				string	className;
+				if (!TryParseToolbarTag(items[i], out position, out className))
+					continue;
+
+				lastIcpaIndex = i;
+
+				if (position > ToolbarPosition
+					|| (position == ToolbarPosition && string.CompareOrdinal(className, ownClass) > 0))
+				{
+					insertAt = i;
+					break;
+				}
+			}
+
+			if (insertAt >= 0)
+				items.Insert(insertAt, toolbarPanel);
+			else if (lastIcpaIndex >= 0)
+				items.Insert(lastIcpaIndex + 1, toolbarPanel);
+			else
+				items.Add(toolbarPanel);
+		}
+
+		/// <summary>
+		/// Builds one plain readout: a muted label, a 5 px gap, then the value in the theme text colour,
+		/// semi-bold with tabular figures. No box, border, background, font family or font size.
+		/// A null label gives a value-only readout (the clock).
+		/// </summary>
+		private StackPanel CreateReadout(string labelText, string tooltip, out TextBlock label, out TextBlock value)
 		{
 			label = new TextBlock
 			{
-				Text				= labelText,
-				Foreground			= ToolbarLabelBrush,
-				FontSize			= ToolbarFontSize,
-				Margin				= new Thickness(0, 0, 6, 0),
+				Text				= labelText ?? string.Empty,
+				Margin				= new Thickness(0, 0, LabelValueGap, 0),
 				VerticalAlignment	= VerticalAlignment.Center,
 				Visibility			= string.IsNullOrEmpty(labelText) ? Visibility.Collapsed : Visibility.Visible
 			};
+			SetThemeBrush(label, TextBlock.ForegroundProperty, ThemeMutedKey, SystemColors.GrayTextBrush);
 
-			// Monospaced, right-aligned value with a minimum width so the boxes don't
-			// jump around as digits change on every tick.
 			value = new TextBlock
 			{
 				Text				= NoValue,
-				Foreground			= ToolbarValueBrush,
-				FontSize			= ToolbarFontSize,
-				FontFamily			= new FontFamily("Consolas"),
 				FontWeight			= FontWeights.SemiBold,
-				MinWidth			= ToolbarFontSize * 3.5,
-				TextAlignment		= TextAlignment.Right,
 				VerticalAlignment	= VerticalAlignment.Center
 			};
+			SetThemeBrush(value, TextBlock.ForegroundProperty, ThemeTextKey, SystemColors.ControlTextBrush);
 
-			StackPanel content = new StackPanel { Orientation = Orientation.Horizontal };
-			content.Children.Add(label);
-			content.Children.Add(value);
+			// Fixed-width digits so numbers don't shift sideways as they change.
+			System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
 
-			return new Border
+			StackPanel readout = new StackPanel
 			{
-				BorderBrush			= ToolbarBorderBrush,
-				Background			= ToolbarBackgroundBrush,
-				BorderThickness		= new Thickness(1),
-				CornerRadius		= new CornerRadius(3),
-				Padding				= new Thickness(6, 1, 6, 1),
-				Margin				= new Thickness(2, 0, 2, 0),
+				Orientation			= Orientation.Horizontal,
 				VerticalAlignment	= VerticalAlignment.Center,
-				Child				= content
+				Margin				= new Thickness(0, 0, ReadoutSpacing, 0),
+				Background			= Brushes.Transparent,	// Lets the tooltip show over the gap between label and value
+				ToolTip				= tooltip
 			};
+			readout.Children.Add(label);
+			readout.Children.Add(value);
+			return readout;
+		}
+
+		/// <summary>
+		/// Grip at the start of the group: the same three vertical dots as icPA Drawing Toolbar, in the muted
+		/// theme colour. Right-click opens a menu with "Indicator properties..."; double-click opens it directly.
+		/// 8 px before the grip, 4 px after it; readouts then use a 12 px gap after each one.
+		/// </summary>
+		private Border CreateGrip()
+		{
+			StackPanel dots = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
+			for (int i = 0; i < 3; i++)
+			{
+				// 3 x 3 px dots, 2 px apart (1 px above and below each).
+				System.Windows.Shapes.Ellipse dot = new System.Windows.Shapes.Ellipse { Width = 3, Height = 3, Margin = new Thickness(0, 1, 0, 1) };
+				SetThemeBrush(dot, System.Windows.Shapes.Shape.FillProperty, ThemeMutedKey, SystemColors.GrayTextBrush);
+				dots.Children.Add(dot);
+			}
+
+			Border grip = new Border
+			{
+				Background			= Brushes.Transparent,	// Makes the whole grip area clickable
+				Padding				= new Thickness(4, 2, 4, 2),
+				Margin				= new Thickness(GripSpaceBefore, 0, GripSpaceAfter, 0),
+				VerticalAlignment	= VerticalAlignment.Center,
+				Cursor				= System.Windows.Input.Cursors.Hand,
+				ToolTip				= Name + " (right-click for options)",
+				Child				= dots
+			};
+
+			MenuItem properties = new MenuItem { Header = "Indicator properties..." };
+			properties.Click += (s, e) => OpenIndicatorProperties();
+
+			ContextMenu menu = new ContextMenu();
+			menu.Items.Add(properties);
+
+			grip.MouseRightButtonDown	+= (s, e) => e.Handled = true;
+			grip.MouseRightButtonUp		+= (s, e) =>
+			{
+				menu.PlacementTarget	= grip;
+				menu.IsOpen				= true;
+				e.Handled				= true;
+			};
+
+			grip.MouseLeftButtonDown += (s, e) =>
+			{
+				if (e.ClickCount > 1)
+				{
+					OpenIndicatorProperties();
+					e.Handled = true;
+				}
+			};
+
+			return grip;
+		}
+
+		/// <summary>Opens this indicator's properties window, the same way as icPA Drawing Toolbar.</summary>
+		private void OpenIndicatorProperties()
+		{
+			if (ChartControl == null)
+				return;
+
+			try
+			{
+				ChartControl.OnIndicatorsHotKey(this, null);
+			}
+			catch (Exception ex)
+			{
+				Print(string.Format(CultureInfo.InvariantCulture, "{0}: open indicator properties failed ({1})", Name, (ex.InnerException ?? ex).Message));
+			}
+		}
+
+		/// <summary>
+		/// Binds a colour to a NinjaTrader theme resource, so it follows theme changes live.
+		/// Falls back to a system colour only if the theme doesn't define the resource.
+		/// </summary>
+		private void SetThemeBrush(FrameworkElement element, DependencyProperty property, string resourceKey, Brush fallback)
+		{
+			object resource = chartWindow != null ? chartWindow.TryFindResource(resourceKey) : null;
+			if (resource == null && Application.Current != null)
+				resource = Application.Current.TryFindResource(resourceKey);
+
+			if (resource is Brush)
+				element.SetResourceReference(property, resourceKey);
+			else
+				element.SetValue(property, fallback);
+		}
+
+		private string AvgBarTooltip()
+		{
+			return string.Format(CultureInfo.InvariantCulture, "Average time of the last {0} completed bars{1}",
+				AvgBarTimePeriod, ExcludeSessionGaps ? ", excluding each session's first bar" : string.Empty);
+		}
+
+		private string LagTooltip()
+		{
+			return string.Format(CultureInfo.InvariantCulture,
+				"Data feed lag: PC clock minus the latest trades' timestamps (worst of the last second).\n"
+				+ "Amber value from {0} ms, amber label and value from {1} ms. Needs an accurately synced PC clock.",
+				LagWarningMs, LagAlertMs);
+		}
+
+		private string ClockTooltip()
+		{
+			string zoneName = clockZone != null ? clockZone.DisplayName : ClockTimeZone.ToString();
+			return string.Format(CultureInfo.InvariantCulture, "Clock: {0} ({1})", ClockTimeZone, zoneName);
 		}
 
 		private bool IsOurTabSelected()
@@ -1017,14 +1101,19 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 
 		#region Properties
 
-		// Each feature has its own group. Only GroupName/Order/Display Name changed in this layout;
-		// the C# property names are unchanged, so saved templates and workspaces still load.
-		// AvgBarTimePeriod must stay declared before AtrPeriod (generated code parameter order).
+		// Each feature has its own group. AvgBarTimePeriod must stay declared before AtrPeriod
+		// (generated code parameter order). Toolbar colours and fonts come from the NinjaTrader
+		// theme (icPA toolbar style), so there are no styling properties.
 
 		// --- 1. General ---
 
 		[Display(Name = "Display Mode", Description = "Show the readout docked in the chart toolbar, drawn on the chart, or both.", Order = 1, GroupName = "1. General")]
 		public icPABarAverageTimeDisplayMode DisplayMode { get; set; }
+
+		[Range(1, 5)]
+		[TypeConverter(typeof(icPABarAverageTimePositionConverter))]
+		[Display(Name = "Toolbar Position", Description = "Where this tool sits in the chart toolbar among the icPA tools: 1 is first (leftmost), 5 is last. Tools with the same number keep a fixed order.", Order = 2, GroupName = "1. General")]
+		public int ToolbarPosition { get; set; }
 
 		// --- 2. Avg Bar Time ---
 
@@ -1058,34 +1147,12 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 		public bool ShowLag { get; set; }
 
 		[Range(1, 60000)]
-		[Display(Name = "Warning Threshold (ms)", Description = "Lag (in milliseconds, either direction) at which the toolbar lag value turns the warning color.", Order = 2, GroupName = "4. Data Feed Lag")]
+		[Display(Name = "Warning Threshold (ms)", Description = "Lag (in milliseconds, either direction) at which the toolbar lag value turns amber.", Order = 2, GroupName = "4. Data Feed Lag")]
 		public int LagWarningMs { get; set; }
 
-		[XmlIgnore]
-		[Display(Name = "Warning Color", Description = "Toolbar lag value color when the lag reaches the warning threshold.", Order = 3, GroupName = "4. Data Feed Lag")]
-		public Brush LagWarningBrush { get; set; }
-
-		[Browsable(false)]
-		public string LagWarningBrushSerializable
-		{
-			get { return Serialize.BrushToString(LagWarningBrush); }
-			set { LagWarningBrush = Serialize.StringToBrush(value); }
-		}
-
 		[Range(1, 60000)]
-		[Display(Name = "Alert Threshold (ms)", Description = "Lag (in milliseconds, either direction) at which the toolbar lag value turns the alert color.", Order = 4, GroupName = "4. Data Feed Lag")]
+		[Display(Name = "Alert Threshold (ms)", Description = "Lag (in milliseconds, either direction) at which the toolbar lag label also turns amber.", Order = 3, GroupName = "4. Data Feed Lag")]
 		public int LagAlertMs { get; set; }
-
-		[XmlIgnore]
-		[Display(Name = "Alert Color", Description = "Toolbar lag value color when the lag reaches the alert threshold.", Order = 5, GroupName = "4. Data Feed Lag")]
-		public Brush LagAlertBrush { get; set; }
-
-		[Browsable(false)]
-		public string LagAlertBrushSerializable
-		{
-			get { return Serialize.BrushToString(LagAlertBrush); }
-			set { LagAlertBrush = Serialize.StringToBrush(value); }
-		}
 
 		// --- 5. Clock ---
 
@@ -1101,68 +1168,31 @@ namespace NinjaTrader.NinjaScript.Indicators.icPA
 		[Display(Name = "Time Format", Description = "24-hour (14:05:09) or 12-hour (2:05:09 PM) clock.", Order = 4, GroupName = "5. Clock")]
 		public icPABarAverageTimeClockFormat ClockFormat { get; set; }
 
-		// --- 6. Toolbar Style (visual only, so not NinjaScriptProperty) ---
-		// Brushes can't be XML-serialized directly, so each has a hidden string twin
-		// that NinjaTrader uses when saving templates/workspaces.
+		// --- 6. Chart Text ---
 
-		[XmlIgnore]
-		[Display(Name = "Label Color", Description = "Text color of the labels in the toolbar boxes.", Order = 1, GroupName = "6. Toolbar Style")]
-		public Brush ToolbarLabelBrush { get; set; }
-
-		[Browsable(false)]
-		public string ToolbarLabelBrushSerializable
-		{
-			get { return Serialize.BrushToString(ToolbarLabelBrush); }
-			set { ToolbarLabelBrush = Serialize.StringToBrush(value); }
-		}
-
-		[XmlIgnore]
-		[Display(Name = "Value Color", Description = "Text color of the values in the toolbar boxes.", Order = 2, GroupName = "6. Toolbar Style")]
-		public Brush ToolbarValueBrush { get; set; }
-
-		[Browsable(false)]
-		public string ToolbarValueBrushSerializable
-		{
-			get { return Serialize.BrushToString(ToolbarValueBrush); }
-			set { ToolbarValueBrush = Serialize.StringToBrush(value); }
-		}
-
-		[XmlIgnore]
-		[Display(Name = "Box Border Color", Description = "Border color of the toolbar boxes.", Order = 3, GroupName = "6. Toolbar Style")]
-		public Brush ToolbarBorderBrush { get; set; }
-
-		[Browsable(false)]
-		public string ToolbarBorderBrushSerializable
-		{
-			get { return Serialize.BrushToString(ToolbarBorderBrush); }
-			set { ToolbarBorderBrush = Serialize.StringToBrush(value); }
-		}
-
-		[XmlIgnore]
-		[Display(Name = "Box Background", Description = "Background color of the toolbar boxes.", Order = 4, GroupName = "6. Toolbar Style")]
-		public Brush ToolbarBackgroundBrush { get; set; }
-
-		[Browsable(false)]
-		public string ToolbarBackgroundBrushSerializable
-		{
-			get { return Serialize.BrushToString(ToolbarBackgroundBrush); }
-			set { ToolbarBackgroundBrush = Serialize.StringToBrush(value); }
-		}
-
-		[Range(8, 24)]
-		[Display(Name = "Font Size", Description = "Font size of the text in the toolbar boxes.", Order = 5, GroupName = "6. Toolbar Style")]
-		public double ToolbarFontSize { get; set; }
-
-		// --- 7. Chart Text ---
-
-		[Display(Name = "Position", Description = "Chart corner where the text is placed (Chart or Both display mode).", Order = 1, GroupName = "7. Chart Text")]
+		[Display(Name = "Position", Description = "Chart corner where the text is placed (Chart or Both display mode).", Order = 1, GroupName = "6. Chart Text")]
 		public icPABarAverageTimeTextPosition ChartTextPosition { get; set; }
 
 		[Range(0, 100)]
-		[Display(Name = "Vertical Margin (Lines)", Description = "Blank lines between the chart text and the top or bottom chart edge.", Order = 2, GroupName = "7. Chart Text")]
+		[Display(Name = "Vertical Margin (Lines)", Description = "Blank lines between the chart text and the top or bottom chart edge.", Order = 2, GroupName = "6. Chart Text")]
 		public int VerticalMargin { get; set; }
 
 		#endregion
+	}
+
+	/// <summary>Toolbar Position dropdown: the values 1 to 5 only. Named for this indicator, since all NinjaScript files share one assembly.</summary>
+	public class icPABarAverageTimePositionConverter : Int32Converter
+	{
+		private static readonly int[] Positions = { 1, 2, 3, 4, 5 };
+
+		public override bool GetStandardValuesSupported(ITypeDescriptorContext context) { return true; }
+
+		public override bool GetStandardValuesExclusive(ITypeDescriptorContext context) { return true; }
+
+		public override StandardValuesCollection GetStandardValues(ITypeDescriptorContext context)
+		{
+			return new StandardValuesCollection(Positions);
+		}
 	}
 }
 

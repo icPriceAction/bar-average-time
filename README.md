@@ -38,13 +38,14 @@ If this tool saves you screen time, improves your execution, or cleans up your c
 
 ---
 
-## 🆕 What's New in v1.1.0
+## 🆕 What's New in v1.2.0
 
-- **Show/hide each value:** separate switches for Avg Bar Time, ATR and ATR (1).
-- **Date & clock:** optional date and time in Exchange, Platform, New York, Chicago, London, Frankfurt, Tokyo or Sydney time, with daylight saving handled automatically and a 12h/24h option.
-- **Data feed lag:** shows how far live trade timestamps are behind your PC clock, with warning and alert colours.
-- **Works on all bar types:** ATR, ATR (1), lag and clock now work on minute, second, Renko and other charts. Avg Bar Time hides itself automatically on charts that aren't Tick or Range based.
-- **Settings regrouped by feature.** Templates and workspaces saved with v1.0.0 still load.
+- **New toolbar look:** plain readouts that follow your NinjaTrader theme's font and colours, so they match the rest of the toolbar in light and dark themes.
+- **Shorter labels:** Avg bar, ATR 14, ATR 1, Lag and a value-only clock. Hover a readout for its period and details.
+- **Toolbar Position:** choose where Bar Average Time sits among your icPA tools in the chart toolbar (1 = leftmost, 5 = last). It replaces the old behaviour of always moving to the end of the toolbar.
+- **Grip:** the readouts start with a grip (three dots), like icPA Drawing Toolbar. Right-click it and choose **Indicator properties...**, or double-click it, to open the settings.
+- **Amber-only lag warnings:** the lag value turns amber at the warning threshold, and its label joins it at the alert threshold.
+- **Removed settings:** the Toolbar Style group (label, value, border and background colours, font size) and the lag warning/alert colours, since colours and fonts now come from the theme. Saved templates still load; those settings are simply ignored.
 
 ---
 
@@ -52,13 +53,13 @@ If this tool saves you screen time, improves your execution, or cleans up your c
 
 - **Average Bar Time:** Measures the average duration of the last N completed tick or range bars (e.g. `45s` or `2m 05s`), so you can see at a glance whether the market is speeding up or slowing down. The bar still forming is never included, and the first bar of each session can be skipped so overnight and weekend breaks don't inflate the average.
 - **ATR & ATR (1) Readout:** Shows the ATR for your chosen period plus the current bar's true range, formatted to the instrument's tick size.
-- **Data Feed Lag:** Compares each live trade's timestamp with your PC clock and shows the worst lag of the last second (e.g. `0.048s`). The value changes colour when it passes your warning and alert thresholds, so you know when your chart is falling behind the market.
+- **Data Feed Lag:** Compares each live trade's timestamp with your PC clock and shows the worst lag of the last second (e.g. `0.048s`). The value turns amber at your warning threshold, and the label joins it at your alert threshold, so you know when your chart is falling behind the market.
 - **Time-Zone Clock:** Optional date and time in the exchange's time zone, NinjaTrader's time zone or one of six major trading centres, in 12h or 24h format. The toolbar clock keeps running even when the market is closed.
-- **Toolbar Docking:** Values sit in compact boxes in the chart window's toolbar, keeping the price panel completely clear. In multi-tab chart windows they only show while their own tab is active. They can also be drawn in any corner of the chart, or both.
-- **PATS & Context Aligned:** Designed for Price Action principles and disciplined futures execution.
-- **Zero Chart Lag:** Native C# execution optimized to prevent UI freezes on high-frequency tick charts.
+- **Toolbar Docking:** Values sit as plain, quiet readouts in the chart window's toolbar, in your NinjaTrader theme's font and colours, keeping the price panel completely clear. Hover a readout for its details, and right-click or double-click the grip (three dots) at the start to open the indicator properties. In multi-tab chart windows they only show while their own tab is active. They can also be drawn in any corner of the chart, or both.
+- **PATS & Context Aligned:** Designed for Price Action principles (Mack / Thomas Wade) and disciplined futures execution.
+- **Zero Chart Lag:** Native C# execution optimized to prevent UI freezes on high-frequency 2000-tick ES/MES charts.
 - **Clean Visuals:** Complementary default palette that preserves candlestick clarity without chart clutter.
-- **Fully Customizable:** Configure every value, colour, threshold and position via the native NT8 settings panel.
+- **Fully Customizable:** Configure every value, threshold and position via the native NT8 settings panel.
 
 ---
 
@@ -91,6 +92,7 @@ If this tool saves you screen time, improves your execution, or cleans up your c
 | Parameter | Group | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | Display Mode | 1. General | Chart / Toolbar / Both | Toolbar | Show the readout docked in the chart toolbar, drawn on the chart, or both. |
+| Toolbar Position | 1. General | 1 / 2 / 3 / 4 / 5 | 3 | Where this tool sits in the chart toolbar among the icPA tools: 1 is first (leftmost), 5 is last. Tools with the same number keep a fixed order. |
 | Show Avg Bar Time | 2. Avg Bar Time | True / False | True | Show the average bar time. Only appears on Tick or Range based charts; hidden automatically on other bar types. |
 | Period | 2. Avg Bar Time | Integer (1–1000) | 14 | Number of completed bars used to calculate the average bar time. |
 | Exclude Session Gaps | 2. Avg Bar Time | True / False | True | Skips the first bar of each session in the average, so overnight/weekend breaks don't inflate it. Skipped bars are not replaced by older ones. |
@@ -98,28 +100,22 @@ If this tool saves you screen time, improves your execution, or cleans up your c
 | ATR Period | 3. ATR | Integer (1–1000) | 14 | Period for the main ATR calculation. |
 | Show ATR (1) | 3. ATR | True / False | True | Also show the 1-period ATR (the current bar's true range). |
 | Show Lag | 4. Data Feed Lag | True / False | True | Show the data feed lag in seconds: how far the latest trades' timestamps are behind your PC clock. |
-| Warning Threshold (ms) | 4. Data Feed Lag | Integer (1–60000) | 300 | Lag, in either direction, at which the toolbar lag value turns the warning colour. |
-| Warning Color | 4. Data Feed Lag | Color | #B06A10 | Toolbar lag value colour at the warning threshold. |
-| Alert Threshold (ms) | 4. Data Feed Lag | Integer (1–60000) | 1000 | Lag, in either direction, at which the toolbar lag value turns the alert colour. |
-| Alert Color | 4. Data Feed Lag | Color | #B02A2A | Toolbar lag value colour at the alert threshold. |
+| Warning Threshold (ms) | 4. Data Feed Lag | Integer (1–60000) | 300 | Lag, in either direction, at which the toolbar lag value turns amber. |
+| Alert Threshold (ms) | 4. Data Feed Lag | Integer (1–60000) | 1000 | Lag, in either direction, at which the toolbar lag label also turns amber. |
 | Show Date | 5. Clock | True / False | False | Show the current date (yyyy-MM-dd) in the selected time zone. |
 | Show Time | 5. Clock | True / False | True | Show the current time in the selected time zone. |
 | Time Zone | 5. Clock | Exchange / Platform / NewYork / Chicago / London / Frankfurt / Tokyo / Sydney | Platform | Time zone for the date and clock. Exchange is the instrument's trading hours time zone (e.g. Chicago for CME futures); Platform is NinjaTrader's time zone setting. London also matches Lisbon. Daylight saving is handled automatically. |
 | Time Format | 5. Clock | 24-hour / 12-hour | 24-hour | `14:05:09` or `2:05:09 PM`. |
-| Label Color | 6. Toolbar Style | Color | #000000 | Text colour of the labels in the toolbar boxes. |
-| Value Color | 6. Toolbar Style | Color | #000000 | Text colour of the values in the toolbar boxes. |
-| Box Border Color | 6. Toolbar Style | Color | #AAAAAA | Border colour of the toolbar boxes. |
-| Box Background | 6. Toolbar Style | Color | #E3E3E3 | Background colour of the toolbar boxes. |
-| Font Size | 6. Toolbar Style | Number (8–24) | 12 | Font size of the text in the toolbar boxes. |
-| Position | 7. Chart Text | Top Left / Top Right / Bottom Left / Bottom Right | Bottom Right | Chart corner where the text is placed (Chart or Both display mode). |
-| Vertical Margin (Lines) | 7. Chart Text | Integer (0–100) | 0 | Blank lines between the chart text and the top or bottom chart edge. |
+| Position | 6. Chart Text | Top Left / Top Right / Bottom Left / Bottom Right | Bottom Right | Chart corner where the text is placed (Chart or Both display mode). |
+| Vertical Margin (Lines) | 6. Chart Text | Integer (0–100) | 0 | Blank lines between the chart text and the top or bottom chart edge. |
 
-*Lag colours apply to the toolbar only; chart text is drawn in a single colour.*
+*Toolbar colours and fonts follow your NinjaTrader theme. Lag highlighting applies to the toolbar only; chart text is drawn in a single colour.*
 
 ---
 
 ## 📝 Changelog
 
+- **v1.2.0** - Toolbar restyled to follow the NinjaTrader theme, shorter labels with tooltips, a grip that opens the indicator properties, a Toolbar Position setting, amber-only lag warnings, and removal of the toolbar style and lag colour settings.
 - **v1.1.0** - Show/hide options for each value, date & clock with time zone and 12h/24h format, data feed lag readout with warning/alert colours, support for all bar types, and settings regrouped by feature.
 - **v1.0.0** - Initial public release. Cleaned and optimized by icPriceAction.
 
